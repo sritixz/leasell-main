@@ -22,6 +22,7 @@ const upload = multer({
     if (
       file.mimetype === 'application/zip' ||
       file.mimetype === 'application/x-zip-compressed' ||
+      file.mimetype === 'application/octet-stream' ||
       file.originalname.toLowerCase().endsWith('.zip')
     ) {
       cb(null, true);
