@@ -8,6 +8,9 @@ node_modules/
 logs/
 *.log
 
+# Local uploads fallback
+uploads/
+
 # OS
 .DS_Store
 Thumbs.db

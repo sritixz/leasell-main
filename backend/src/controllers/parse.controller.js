@@ -7,6 +7,8 @@ const Subscription = require('../models/Subscription');
 const Plan = require('../models/Plan');
 const multer = require('multer');
 const AdmZip = require('adm-zip');
+const fs = require('fs');
+const path = require('path');
 const { PutObjectCommand } = require('@aws-sdk/client-s3');
 const s3Client = require('../config/s3');
 const logger = require('../utils/logger');
@@ -30,13 +32,27 @@ const upload = multer({
 });
 
 /**
- * Upload ZIP file to S3.
+ * Upload ZIP file to S3, or save locally on disk if S3 is not configured.
  */
 async function uploadZipToS3(fileBuffer, userId, originalFileName) {
   const timestamp = Date.now();
   const sanitizedFileName = originalFileName.replace(/[^a-zA-Z0-9.-]/g, '_');
   const s3Key = `whatsapp-imports/${userId}/${timestamp}_${sanitizedFileName}`;
   const asciiFileName = originalFileName.replace(/[^\x20-\x7E]/g, '_');
+
+  const hasS3Config = Boolean(
+    process.env.S3_BUCKET_NAME &&
+    process.env.AWS_ACCESS_KEY_ID &&
+    process.env.AWS_SECRET_ACCESS_KEY
+  );
+
+  if (!hasS3Config) {
+    const localPath = path.join(process.cwd(), 'uploads', s3Key);
+    await fs.promises.mkdir(path.dirname(localPath), { recursive: true });
+    await fs.promises.writeFile(localPath, fileBuffer);
+    logger.warn(`uploadZipToS3: S3 not configured — saved ZIP locally at ${localPath}`, { label: 'parse.controller' });
+    return s3Key;
+  }
 
   logger.info(`uploadZipToS3: uploading ${s3Key}`, { label: 'parse.controller' });
 
