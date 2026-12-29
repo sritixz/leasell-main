@@ -134,8 +134,46 @@ async function sendTextMessage(to, message) {
 }
 
 /**
+ * Send a WhatsApp campaign message via AiSensy API v2.
+ */
+async function sendAiSensyCampaign(to, campaignName, templateParams = [], userName = 'Broker') {
+  if (!validateConfig()) {
+    logger.warn('sendAiSensyCampaign: AiSensy not configured', { label: 'whatsapp.service' });
+    return { success: false, error: 'AiSensy not configured' };
+  }
+
+  const formattedPhone = formatPhoneNumber(to);
+  if (!formattedPhone) {
+    logger.error(`sendAiSensyCampaign: invalid phone number: ${to}`, { label: 'whatsapp.service' });
+    return { success: false, error: 'Invalid phone number' };
+  }
+
+  try {
+    logger.debug(`sendAiSensyCampaign: to=${formattedPhone} campaign=${campaignName}`, { label: 'whatsapp.service' });
+    const payload = {
+      apiKey: config.aisensy.apiKey,
+      campaignName,
+      destination: formattedPhone,
+      userName,
+      templateParams: templateParams.map((p) => String(p ?? '')),
+    };
+
+    const response = await axios.post(config.aisensy.apiUrl, payload, {
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+    logger.info(`sendAiSensyCampaign: sent to ${formattedPhone}`, { label: 'whatsapp.service' });
+    return { success: true, data: response.data };
+  } catch (error) {
+    const errMsg = error.response?.data?.message || error.response?.data?.error || error.message;
+    logger.error(`sendAiSensyCampaign: failed for ${formattedPhone}: ${errMsg}`, { label: 'whatsapp.service' });
+    return { success: false, error: errMsg };
+  }
+}
+
+/**
  * Send a lead notification to a broker.
- * Tries the approved template first; falls back to free-form text.
+ * Uses AiSensy when WHATSAPP_PROVIDER=aisensy; otherwise tries Meta template first and falls back to free-form text.
  *
  * @param {string} to              - Broker's phone number
  * @param {Object} match           - Match object  { barPercent }
@@ -144,20 +182,31 @@ async function sendTextMessage(to, message) {
  */
 async function sendLeadNotification(to, match, listingDetails, userDetails) {
   const matchPercent = match.barPercent ? Math.round(match.barPercent * 100) : 0;
-  logger.info(`sendLeadNotification: to=${to} matchPercent=${matchPercent}%`, { label: 'whatsapp.service' });
+  logger.info(`sendLeadNotification: provider=${config.provider} to=${to} matchPercent=${matchPercent}%`, { label: 'whatsapp.service' });
+
+  const bodyValues = [
+    `${matchPercent}%`,
+    listingDetails.location || 'N/A',
+    `${listingDetails.configuration || ''} ${listingDetails.subType || ''}`.trim() || 'N/A',
+    listingDetails.displayPrice || `₹${listingDetails.budgetMin}`,
+    userDetails.fullName || 'Not provided',
+    userDetails.phone || 'Not provided',
+    userDetails.email || 'Not provided',
+  ];
+
+  if (config.provider === 'aisensy') {
+    return sendAiSensyCampaign(
+      to,
+      config.aisensy.campaignName,
+      bodyValues,
+      listingDetails.contactName || 'Broker'
+    );
+  }
 
   const templateComponents = [
     {
       type: 'body',
-      parameters: [
-        { type: 'text', text: `${matchPercent}%` },
-        { type: 'text', text: listingDetails.location || 'N/A' },
-        { type: 'text', text: `${listingDetails.configuration || ''} ${listingDetails.subType || ''}`.trim() || 'N/A' },
-        { type: 'text', text: listingDetails.displayPrice || `₹${listingDetails.budgetMin}` },
-        { type: 'text', text: userDetails.fullName || 'Not provided' },
-        { type: 'text', text: userDetails.phone || 'Not provided' },
-        { type: 'text', text: userDetails.email || 'Not provided' },
-      ],
+      parameters: bodyValues.map((text) => ({ type: 'text', text })),
     },
   ];
 
@@ -193,6 +242,7 @@ function formatLeadNotification(match, userDetails, listingDetails) {
 module.exports = {
   sendTextMessage,
   sendTemplateMessage,
+  sendAiSensyCampaign,
   sendLeadNotification,
   formatLeadNotification,
   formatPhoneNumber,
